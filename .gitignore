@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+dist/
+*.spec.bak
+.research/
+*.db
+*.db-wal
+*.db-shm
+config.json
+logs/
+.pytest_tmp/
+.env
