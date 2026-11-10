@@ -154,7 +154,7 @@ Die App meldet sichtbar (Banner + Log):
 
 ```bash
 .venv\Scripts\pip install -r requirements-dev.txt
-.venv\Scripts\python -m pytest          # 46 Tests, keine Cloud/kein Login nötig
+.venv\Scripts\python -m pytest          # 47 Tests, keine Cloud/kein Login nötig
 ```
 
 Die Tests nutzen `tests/fake_cli.py`, eine steuerbare Fake-CLI (Erfolg, Einzelfehler,

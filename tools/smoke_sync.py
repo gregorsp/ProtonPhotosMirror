@@ -48,7 +48,11 @@ wrapper.write_text(
 
 from proton_photos_mirror.config import Config, default_config_path  # noqa: E402
 
-Config(cli_path=str(wrapper), target_dir=str(target)).save(default_config_path())
+Config(
+    cli_path=str(wrapper),
+    target_dir=str(target),
+    free_space_reserve_gb=0.0,
+).save(default_config_path())
 
 from proton_photos_mirror.app import Application  # noqa: E402
 

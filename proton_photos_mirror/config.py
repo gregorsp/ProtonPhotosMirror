@@ -113,7 +113,7 @@ class Config:
         if not config_path.exists():
             return cls()
         try:
-            raw = json.loads(config_path.read_text(encoding="utf-8"))
+            raw = json.loads(config_path.read_text(encoding="utf-8-sig"))
             if not isinstance(raw, dict):
                 raise ValueError("config.json enthält kein Objekt")
         except (OSError, ValueError):

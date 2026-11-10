@@ -37,6 +37,15 @@ def test_config_corrupt_file_returns_defaults(tmp_path):
     assert backups, "defekte Datei sollte gesichert werden"
 
 
+def test_config_accepts_utf8_bom(tmp_path):
+    path = tmp_path / "config.json"
+    payload = json.dumps({"cli_path": "C:/cli.exe", "target_dir": "D:/Fotos"})
+    path.write_text("\ufeff" + payload, encoding="utf-8")
+    config = Config.load(path)
+    assert config.cli_path == "C:/cli.exe"
+    assert config.target_dir == "D:/Fotos"
+
+
 def test_config_validates_values(tmp_path):
     config = Config(interval="unsinn", appearance="neon", batch_size=0, free_space_reserve_gb=-3)
     config.validate()
