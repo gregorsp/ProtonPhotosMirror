@@ -47,7 +47,6 @@ class MainWindow:
         self._build_log()
         self._apply_config()
         self._start_tray()
-        self._load_existing_log()
         self._refresh_stats()
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -134,23 +133,22 @@ class MainWindow:
     def _build_body(self) -> None:
         body = ctk.CTkFrame(self.root, fg_color="transparent")
         body.grid(row=1, column=0, sticky="nsew", padx=18, pady=(4, 0))
-        body.grid_columnconfigure(0, weight=0, minsize=390)
+        body.grid_columnconfigure(0, weight=0, minsize=430)
         body.grid_columnconfigure(1, weight=1)
         body.grid_rowconfigure(0, weight=1)
 
-        left = ctk.CTkScrollableFrame(body, width=380, fg_color="transparent")
+        left = ctk.CTkScrollableFrame(body, width=420, fg_color="transparent")
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
         left.grid_columnconfigure(0, weight=1)
 
         self._build_config_section(left)
-        self._build_automation_section(left)
-        self._build_maintenance_section(left)
 
         right = ctk.CTkFrame(body, fg_color="transparent")
         right.grid(row=0, column=1, sticky="nsew")
         right.grid_columnconfigure(0, weight=1)
-        right.grid_rowconfigure(5, weight=1)
+        right.grid_rowconfigure(7, weight=1)
         self._build_right(right)
+        self._build_automation_section(right)
 
     def _build_config_section(self, parent) -> None:
         frame = self._section(parent, "Konfiguration")
@@ -186,7 +184,7 @@ class MainWindow:
         )
         self.cb_live.grid(row=6, column=0, columnspan=3, sticky="w", padx=14, pady=2)
         self.cb_shared = ctk.CTkCheckBox(
-            frame, text="Geteilte Fotos (in dieser Version nicht unterstützt)", font=theme.font(12)
+            frame, text="Geteilte Fotos (nicht unterstützt)", font=theme.font(12)
         )
         self.cb_shared.grid(row=7, column=0, columnspan=3, sticky="w", padx=14, pady=2)
         self.cb_shared.configure(state="disabled")
@@ -207,80 +205,74 @@ class MainWindow:
         )
         self.sw_autostart.grid(row=9, column=0, columnspan=3, sticky="w", padx=14, pady=(10, 4))
 
-        ctk.CTkButton(
-            frame, text="Einstellungen speichern", height=30, command=self._persist_paths
-        ).grid(row=10, column=0, columnspan=3, sticky="ew", padx=14, pady=(4, 14))
-
-        for entry in (self.entry_target, self.entry_cli):
-            entry.bind("<FocusOut>", lambda _event: self._persist_paths())
-            entry.bind("<Return>", lambda _event: self._persist_paths())
-
-    def _build_automation_section(self, parent) -> None:
-        frame = self._section(parent, "Automatisierung")
-        frame.grid_columnconfigure(1, weight=1)
-
-        self.sw_auto = ctk.CTkSwitch(
-            frame,
-            text="Automatische Hintergrund-Spiegelung",
-            font=theme.font(12),
-            command=self._on_auto_changed,
-        )
-        self.sw_auto.grid(row=1, column=0, columnspan=3, sticky="w", padx=14, pady=(0, 10))
-
-        ctk.CTkLabel(frame, text="Intervall", font=theme.font(11), text_color=theme.MUTED, anchor="w").grid(
-            row=2, column=0, sticky="w", padx=14
-        )
-        self.opt_interval = ctk.CTkOptionMenu(
-            frame,
-            values=list(INTERVAL_LABELS.values()),
-            width=190,
-            command=self._on_interval,
-        )
-        self.opt_interval.grid(row=2, column=1, columnspan=2, sticky="e", padx=(0, 14), pady=2)
-
-        ctk.CTkLabel(frame, text="Pausieren für", font=theme.font(11), text_color=theme.MUTED, anchor="w").grid(
-            row=3, column=0, sticky="w", padx=14, pady=(8, 0)
-        )
-        self.opt_pause = ctk.CTkOptionMenu(frame, values=[f"{value} h" for value in PAUSE_OPTIONS], width=90)
-        self.opt_pause.grid(row=3, column=1, sticky="w", pady=(8, 0))
-
-        pause_actions = ctk.CTkFrame(frame, fg_color="transparent")
-        pause_actions.grid(row=3, column=2, sticky="e", padx=(0, 14), pady=(8, 0))
-        ctk.CTkButton(pause_actions, text="Pausieren", width=90, command=self._pause).grid(row=0, column=0)
-        ctk.CTkButton(pause_actions, text="Bis morgen", width=90, command=self._pause_tomorrow).grid(
-            row=0, column=1, padx=(6, 0)
-        )
-
-        self.pause_label = ctk.CTkLabel(
-            frame, text="Automatik aus", font=theme.font(11), text_color=theme.MUTED, anchor="w"
-        )
-        self.pause_label.grid(row=4, column=0, columnspan=2, sticky="w", padx=14, pady=(8, 0))
-        ctk.CTkButton(frame, text="Fortsetzen", width=90, command=self.app.resume).grid(
-            row=4, column=2, sticky="e", padx=(0, 14), pady=(8, 12)
-        )
-
-    def _build_maintenance_section(self, parent) -> None:
-        frame = self._section(parent, "Wartung")
-        frame.grid_columnconfigure(0, weight=1)
-
-        ctk.CTkButton(
-            frame, text="Fehlgeschlagene wiederholen", command=self._retry_failed
-        ).grid(row=1, column=0, sticky="ew", padx=14, pady=2)
-        ctk.CTkButton(frame, text="Integrität prüfen (SHA-1)", command=self._verify).grid(
-            row=2, column=0, sticky="ew", padx=14, pady=2
-        )
         self.cb_integrity = ctk.CTkCheckBox(
             frame,
             text="Monatlich automatisch prüfen",
             font=theme.font(11),
             command=self._on_options_changed,
         )
-        self.cb_integrity.grid(row=3, column=0, sticky="w", padx=14, pady=(6, 2))
-        self.failed_label = ctk.CTkLabel(
-            frame, text="Keine fehlgeschlagenen Fotos", font=theme.font(11), text_color=theme.MUTED, anchor="w"
-        )
-        self.failed_label.grid(row=4, column=0, sticky="w", padx=14, pady=(4, 12))
+        self.cb_integrity.grid(row=10, column=0, columnspan=3, sticky="w", padx=14, pady=(2, 4))
 
+        ctk.CTkButton(
+            frame, text="Einstellungen speichern", height=30, command=self._persist_paths
+        ).grid(row=11, column=0, columnspan=3, sticky="ew", padx=14, pady=(4, 14))
+
+        for entry in (self.entry_target, self.entry_cli):
+            entry.bind("<FocusOut>", lambda _event: self._persist_paths())
+            entry.bind("<Return>", lambda _event: self._persist_paths())
+
+    def _build_automation_section(self, parent) -> None:
+        frame = ctk.CTkFrame(parent, fg_color=theme.CARD_BG, corner_radius=10)
+        frame.grid(row=6, column=0, sticky="ew", pady=(10, 0))
+        frame.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(frame, text="Automatisierung", font=theme.font(13, "bold"), anchor="w").grid(
+            row=0, column=0, sticky="w", padx=14, pady=(10, 4)
+        )
+
+        top = ctk.CTkFrame(frame, fg_color="transparent")
+        top.grid(row=1, column=0, sticky="ew", padx=14)
+        top.grid_columnconfigure(0, weight=1)
+        self.sw_auto = ctk.CTkSwitch(
+            top,
+            text="Automatische Hintergrund-Spiegelung",
+            font=theme.font(12),
+            command=self._on_auto_changed,
+        )
+        self.sw_auto.grid(row=0, column=0, sticky="w")
+        self.opt_interval = ctk.CTkOptionMenu(
+            top,
+            values=list(INTERVAL_LABELS.values()),
+            width=180,
+            command=self._on_interval,
+        )
+        self.opt_interval.grid(row=0, column=1, sticky="e")
+
+        bottom = ctk.CTkFrame(frame, fg_color="transparent")
+        bottom.grid(row=2, column=0, sticky="ew", padx=14, pady=(8, 10))
+        bottom.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(
+            bottom, text="Pause:", font=theme.font(11), text_color=theme.MUTED
+        ).grid(row=0, column=0, padx=(0, 6))
+        self.opt_pause = ctk.CTkOptionMenu(
+            bottom, values=[f"{value} h" for value in PAUSE_OPTIONS], width=80
+        )
+        self.opt_pause.grid(row=0, column=1, sticky="w")
+        ctk.CTkButton(bottom, text="Pausieren", width=90, command=self._pause).grid(
+            row=0, column=2, padx=(8, 4)
+        )
+        ctk.CTkButton(bottom, text="Bis morgen", width=90, command=self._pause_tomorrow).grid(
+            row=0, column=3, padx=4
+        )
+        ctk.CTkButton(bottom, text="Fortsetzen", width=90, command=self.app.resume).grid(
+            row=0, column=4, padx=4
+        )
+        self.pause_label = ctk.CTkLabel(
+            bottom, text="Automatik aus", font=theme.font(11), text_color=theme.MUTED, anchor="e"
+        )
+        self.pause_label.grid(row=0, column=5, sticky="e", padx=(8, 0))
+
+    # ------------------------------------------------------------- Rechter Bereich
     def _build_right(self, parent) -> None:
         self.banner = ctk.CTkLabel(
             parent, text="", font=theme.font(11), text_color=theme.RED, anchor="w", justify="left", wraplength=740
@@ -326,15 +318,21 @@ class MainWindow:
 
         secondary = ctk.CTkFrame(parent, fg_color="transparent")
         secondary.grid(row=3, column=0, sticky="ew", pady=(4, 4))
-        ctk.CTkButton(secondary, text="Log-Datei öffnen", width=150, command=self._open_log).grid(
+        ctk.CTkButton(secondary, text="Log-Datei öffnen", width=140, command=self._open_log).grid(
             row=0, column=0, padx=(0, 8)
         )
-        ctk.CTkButton(secondary, text="Jetzt prüfen", width=130, command=self.app.preflight_async).grid(
-            row=0, column=1
+        ctk.CTkButton(
+            secondary, text="Fehlgeschlagene wiederholen", width=210, command=self._retry_failed
+        ).grid(row=0, column=1, padx=(0, 8))
+        ctk.CTkButton(secondary, text="Integrität prüfen", width=140, command=self._verify).grid(
+            row=0, column=2, padx=(0, 8)
+        )
+        ctk.CTkButton(secondary, text="Status prüfen", width=120, command=self.app.preflight_async).grid(
+            row=0, column=3
         )
 
         progress_frame = ctk.CTkFrame(parent, fg_color="transparent")
-        progress_frame.grid(row=4, column=0, sticky="ew", pady=(6, 0))
+        progress_frame.grid(row=5, column=0, sticky="ew", pady=(8, 0))
         progress_frame.grid_columnconfigure(0, weight=1)
         self.progress = ctk.CTkProgressBar(progress_frame, height=14)
         self.progress.grid(row=0, column=0, sticky="ew")
@@ -378,7 +376,7 @@ class MainWindow:
         mono = "Consolas" if sys.platform == "win32" else "DejaVu Sans Mono"
         self.log_box = ctk.CTkTextbox(
             frame,
-            height=170,
+            height=120,
             font=ctk.CTkFont(family=mono, size=11),
             wrap="none",
         )
@@ -774,9 +772,6 @@ class MainWindow:
         self.card_failed.configure(text=self._fmt(failed))
         self.card_free.configure(text=human_bytes(stats.get("free_bytes")))
         self.card_trash.configure(text=self._fmt(trashed))
-        self.failed_label.configure(
-            text="Keine fehlgeschlagenen Fotos" if failed == 0 else f"{self._fmt(failed)} fehlgeschlagene Fotos"
-        )
         self._update_chips(stats)
         self._update_pause_label()
 
@@ -848,11 +843,6 @@ class MainWindow:
             pass
 
     # --------------------------------------------------------------------- Log
-    def _load_existing_log(self) -> None:
-        for line in self.app.log_snapshot()[-400:]:
-            self._append_log(line, scroll=False)
-        self._scroll_log()
-
     def _append_log(self, message: str, scroll: bool = True) -> None:
         if not message:
             return
@@ -865,9 +855,6 @@ class MainWindow:
         if scroll:
             self.log_box.see("end")
         self.log_box.configure(state="disabled")
-
-    def _scroll_log(self) -> None:
-        self.log_box.see("end")
 
     # ------------------------------------------------------------------- Ticks
     def _tick(self) -> None:

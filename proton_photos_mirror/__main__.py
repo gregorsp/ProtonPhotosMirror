@@ -12,6 +12,50 @@ from .config import app_data_dir
 from .logging_setup import get_logger, install_excepthook
 from .single_instance import SingleInstance
 
+_CONSOLE_AVAILABLE = sys.stdout is not None
+
+
+class _NullStream:
+    """Ersatz für stdout/stderr im PyInstaller-``--windowed``-Modus."""
+
+    def write(self, *_args, **_kwargs) -> int:
+        return 0
+
+    def flush(self) -> None:
+        return None
+
+    def isatty(self) -> bool:
+        return False
+
+
+def _ensure_standard_streams() -> None:
+    if sys.stdout is None:
+        sys.stdout = _NullStream()  # type: ignore[assignment]
+    if sys.stderr is None:
+        sys.stderr = _NullStream()  # type: ignore[assignment]
+
+
+def _emit_text(text: str) -> None:
+    if _CONSOLE_AVAILABLE:
+        try:
+            print(text)
+        except Exception:
+            pass
+
+
+def _emit_json(payload: dict, app: Application) -> None:
+    text = json.dumps(payload, ensure_ascii=True, indent=2)
+    if _CONSOLE_AVAILABLE:
+        try:
+            print(text)
+            return
+        except Exception:
+            pass
+    try:
+        (app.config_path.parent / "check.json").write_text(text, encoding="utf-8")
+    except OSError:
+        pass
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -62,16 +106,17 @@ def _headless_check(app: Application) -> int:
     )
     ok = ok and status.ready
     payload["ok"] = ok
-    print(json.dumps(payload, ensure_ascii=True, indent=2))
+    _emit_json(payload, app)
     return 0 if ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:
+    _ensure_standard_streams()
     args = build_parser().parse_args(argv)
     install_excepthook()
 
     if args.version:
-        print(f"Proton Photos Mirror {__version__}")
+        _emit_text(f"Proton Photos Mirror {__version__}")
         return 0
 
     if args.check:

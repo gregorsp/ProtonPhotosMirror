@@ -13,6 +13,8 @@ Delta-Sync, lokalem Index, Papierkorb, Zeitplan und System-Tray.
 > zentrale Allowlist ohne `shell=True`. Es gibt keinen Codepfad, der hochlädt, löscht,
 > verschiebt oder umbenennt.
 
+![Hauptfenster](docs/screenshot.png)
+
 ---
 
 ## Funktionen
@@ -192,8 +194,12 @@ tools/smoke_gui.py  manueller GUI-Smoketest
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
-# Ergebnis: dist\ProtonPhotosMirror\ProtonPhotosMirror.exe
+# Ergebnis: dist\ProtonPhotosMirror\ProtonPhotosMirror.exe (One-Dir, ca. 43 MB)
 ```
+
+Der Ordner `dist\ProtonPhotosMirror\` muss beim Verteilen vollständig kopiert werden
+(EXE + `_internal`). Alternativ liegt nach dem Build ein ZIP unter
+`dist\ProtonPhotosMirror-0.1.0-win64.zip`.
 
 ## Fehlerbehebung
 

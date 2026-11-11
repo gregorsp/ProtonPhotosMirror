@@ -4,7 +4,9 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
-*.spec.bak
+build_exe.log
+ProtonPhotosMirror.spec
+ui_screenshot*.png
 .research/
 *.db
 *.db-wal
