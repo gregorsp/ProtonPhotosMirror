@@ -210,6 +210,37 @@ class Database:
                 "SELECT * FROM runs WHERE status = 'completed' ORDER BY finished_at DESC LIMIT 1"
             ).fetchone()
 
+    def prune_runs(self, keep: int = 500) -> int:
+        """Löscht alte Läufe samt Batches/Fehlern.
+
+        Ohne diese Kürzung wächst ``runs`` unbegrenzt – bei einer
+        Wiederholungsschleife kostete das schon einmal über 200 MB.
+        """
+        if keep <= 0:
+            return 0
+        with self.connection() as conn:
+            keep_ids = {
+                int(row["id"])
+                for row in conn.execute("SELECT id FROM runs ORDER BY id DESC LIMIT ?", (keep,))
+            }
+            last_ok = conn.execute(
+                "SELECT id FROM runs WHERE status = 'completed' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if last_ok is not None:
+                keep_ids.add(int(last_ok["id"]))
+            if not keep_ids:
+                return 0
+            placeholders = ", ".join("?" for _ in keep_ids)
+            cursor = conn.execute(
+                f"DELETE FROM runs WHERE id NOT IN ({placeholders})", tuple(sorted(keep_ids))
+            )
+            return int(cursor.rowcount or 0)
+
+    def compact(self) -> None:
+        """Gibt ungenutzten Platz frei, nachdem Läufe gelöscht wurden."""
+        with self.connection() as conn:
+            conn.execute("VACUUM")
+
     def recent_runs(self, limit: int = 20) -> list[sqlite3.Row]:
         with self.connection() as conn:
             return conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
@@ -414,7 +445,12 @@ class Database:
             )
             conn.executemany(
                 "INSERT OR IGNORE INTO albums(uid) VALUES(?)",
-                [(album,) for _, album, _ in payload],
+                [(album_uid,) for album_uid, _photo_uid, _added_at in payload],
+            )
+            # Alben ohne Verknüpfung entfernen. Das räumt auch die Reste einer
+            # früheren Version auf, die hier versehentlich Foto-UIDs eingetragen hat.
+            conn.execute(
+                "DELETE FROM albums WHERE uid NOT IN (SELECT DISTINCT album_uid FROM album_photos)"
             )
 
     def album_count(self) -> int:

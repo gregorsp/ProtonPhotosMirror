@@ -696,8 +696,16 @@ class MainWindow:
         elif kind == "verify_done":
             messagebox.showinfo("Integritätsprüfung", event.get("summary", "Prüfung beendet."), parent=self.root)
             self._refresh_stats()
+        elif kind == "login_url":
+            url = event.get("url", "")
+            if url:
+                self._append_log(f"Anmeldelink: {url}")
+                if self._wizard is not None:
+                    self._wizard.show_login_url(url)
         elif kind == "login_done":
             self.app.preflight_async()
+            if self._wizard is not None:
+                self._wizard.login_finished(bool(event.get("ok")))
             if event.get("ok"):
                 messagebox.showinfo("Anmeldung", "Die Anmeldung war erfolgreich.", parent=self.root)
         elif kind == "config_saved":

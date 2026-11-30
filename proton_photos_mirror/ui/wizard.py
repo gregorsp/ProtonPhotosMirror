@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
@@ -92,6 +93,19 @@ class WizardDialog:
         )
         self.status.grid(row=4, column=0, sticky="w", padx=24, pady=(0, 6))
 
+        # Öffnet der Browser den Login nicht von selbst, hilft dieser Block weiter.
+        self.link_frame = ctk.CTkFrame(self.window, fg_color="transparent")
+        self.link_frame.grid(row=5, column=0, sticky="ew", padx=24, pady=(0, 4))
+        self.link_frame.grid_columnconfigure(0, weight=1)
+        self.link_entry = ctk.CTkEntry(self.link_frame, placeholder_text="Anmeldelink")
+        self.link_entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.btn_open_link = ctk.CTkButton(
+            self.link_frame, text="Im Browser öffnen", width=150, command=self._open_login_url
+        )
+        self.btn_open_link.grid(row=0, column=1, sticky="e")
+        self.link_frame.grid_remove()
+        self._login_url = ""
+
         ctk.CTkLabel(
             self.window,
             text=(
@@ -103,7 +117,7 @@ class WizardDialog:
             anchor="w",
             justify="left",
             wraplength=620,
-        ).grid(row=5, column=0, sticky="w", padx=24, pady=(0, 16))
+        ).grid(row=6, column=0, sticky="w", padx=24, pady=(0, 16))
 
         self._fill()
         self.window.protocol("WM_DELETE_WINDOW", self.close)
@@ -133,11 +147,44 @@ class WizardDialog:
 
     def _login(self) -> None:
         self._save(silent=True)
+        self._login_url = ""
+        self.link_frame.grid_remove()
         if self.app.login_async():
             self.btn_login.configure(state="disabled", text="Login läuft …")
-            self.status.configure(text="Der Browser öffnet sich. Bitte dort anmelden.")
+            self.status.configure(text="Der Browser öffnet sich. Bitte dort anmelden …")
         else:
             self.status.configure(text="Login konnte nicht gestartet werden.")
+
+    def show_login_url(self, url: str) -> None:
+        """Zeigt den Anmeldelink an, falls sich der Browser nicht öffnet."""
+        if not url or url == self._login_url:
+            return
+        self._login_url = url
+        self.link_entry.delete(0, "end")
+        self.link_entry.insert(0, url)
+        self.link_frame.grid()
+        self.status.configure(
+            text="Falls sich der Browser nicht öffnet: Link kopieren oder hier öffnen."
+        )
+        logger.info("Anmeldelink in der Oberfläche angezeigt")
+
+    def _open_login_url(self) -> None:
+        url = self._login_url or self.link_entry.get().strip()
+        if not url:
+            return
+        try:
+            if not webbrowser.open(url, new=2):
+                self.status.configure(text="Browser konnte nicht geöffnet werden – bitte Link kopieren.")
+        except Exception as exc:
+            self.status.configure(text=f"Browser konnte nicht geöffnet werden: {exc}")
+
+    def login_finished(self, ok: bool) -> None:
+        self.btn_login.configure(state="normal", text="Bei Proton anmelden")
+        if ok:
+            self.status.configure(text="Anmeldung erfolgreich.")
+            self.link_frame.grid_remove()
+        else:
+            self.status.configure(text="Anmeldung nicht abgeschlossen. Bitte erneut versuchen.")
 
     def _save(self, silent: bool = False) -> None:
         cli_path = self.entry_cli.get().strip()

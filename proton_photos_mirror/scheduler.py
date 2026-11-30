@@ -15,6 +15,15 @@ from .util import utcnow
 
 logger = get_logger("scheduler")
 
+#: Wartezeiten nach fehlgeschlagenen Läufen (Sekunden), in dieser Reihenfolge.
+#: Ohne diese Pause würde ein sofort scheiternder Lauf im Sekundentakt neu
+#: gestartet – genau das hat die Cloud mit tausenden Anfragen pro Tag belastet.
+FAILURE_BACKOFF_SECONDS: tuple[int, ...] = (5 * 60, 10 * 60, 20 * 60, 40 * 60, 60 * 60, 2 * 60 * 60)
+
+#: Ein abgelaufener Login wird nicht durch Wiederholen besser; die App wartet
+#: deshalb lange und der Benutzer meldet sich neu an.
+AUTH_BACKOFF_SECONDS = 6 * 60 * 60
+
 
 @dataclass
 class SchedulerState:
@@ -26,6 +35,8 @@ class SchedulerState:
     free_bytes: int | None
     busy: bool
     interval: str
+    consecutive_failures: int = 0
+    retry_not_before: datetime | None = None
 
 
 class Scheduler:
@@ -62,6 +73,8 @@ class Scheduler:
         self._previous_connected = False
         self._started_at = self._now()
         self._lock = threading.Lock()
+        self._consecutive_failures = 0
+        self._retry_not_before: datetime | None = None
 
     # ------------------------------------------------------------------ Lauf
     def start(self) -> None:
@@ -95,6 +108,57 @@ class Scheduler:
         with self._lock:
             return self._busy
 
+    # ---------------------------------------------------------- Wiederholungen
+    @property
+    def consecutive_failures(self) -> int:
+        with self._lock:
+            return self._consecutive_failures
+
+    @property
+    def retry_not_before(self) -> datetime | None:
+        with self._lock:
+            return self._retry_not_before
+
+    def note_run_finished(self, success: bool, error_kind: str | None = None) -> None:
+        """Meldet dem Scheduler das Ergebnis eines Laufs.
+
+        Nach einem Fehler wird der nächste automatische Lauf hinausgeschoben.
+        Ohne diese Sperre würde ein sofort scheiternder Lauf (abgelaufener
+        Login, nicht erreichbare Cloud) jede Sekunde neu gestartet.
+        """
+        with self._lock:
+            if success:
+                self._consecutive_failures = 0
+                self._retry_not_before = None
+                return
+            self._consecutive_failures += 1
+            if error_kind == "auth":
+                delay = AUTH_BACKOFF_SECONDS
+            elif error_kind in ("aborted",):
+                # Vom Benutzer abgebrochen: nicht sofort wieder anspringen.
+                delay = FAILURE_BACKOFF_SECONDS[0]
+            else:
+                index = min(self._consecutive_failures - 1, len(FAILURE_BACKOFF_SECONDS) - 1)
+                delay = FAILURE_BACKOFF_SECONDS[index]
+            self._retry_not_before = self._now() + timedelta(seconds=delay)
+            attempt = self._consecutive_failures
+            not_before = self._retry_not_before
+        logger.warning(
+            "Automatik pausiert nach %d fehlgeschlagenen Lauf/Läufen – nächster Versuch frühestens %s",
+            attempt,
+            not_before.astimezone().strftime("%d.%m. %H:%M"),
+        )
+
+    def reset_backoff(self) -> None:
+        """Aufheben der Wiederholungs-Sperre (z. B. nach einer neuen Anmeldung)."""
+        with self._lock:
+            self._consecutive_failures = 0
+            self._retry_not_before = None
+
+    def _waiting_for_retry(self, now: datetime) -> bool:
+        with self._lock:
+            return self._retry_not_before is not None and now < self._retry_not_before
+
     def tick(self) -> None:
         now = self._now()
         config = self._config_provider()
@@ -114,6 +178,8 @@ class Scheduler:
         if config.is_paused(now):
             return
         if not connected:
+            return
+        if self._waiting_for_retry(now):
             return
 
         if config.interval == "on_connect":
@@ -145,12 +211,14 @@ class Scheduler:
     def next_run_at(self) -> datetime | None:
         config = self._config_provider()
         seconds = config.next_interval_seconds()
+        retry_at = self.retry_not_before
         if seconds is None:
-            return None
+            return retry_at
         last = self._last_success_provider()
-        if last is None:
-            return self._started_at
-        return last + timedelta(seconds=seconds)
+        planned = self._started_at if last is None else last + timedelta(seconds=seconds)
+        if retry_at is not None and retry_at > planned:
+            return retry_at
+        return planned
 
     def state(self) -> SchedulerState:
         config = self._config_provider()
@@ -163,4 +231,6 @@ class Scheduler:
             free_bytes=self._drive_status.free_bytes if self._drive_status else None,
             busy=self.busy,
             interval=config.interval,
+            consecutive_failures=self.consecutive_failures,
+            retry_not_before=self.retry_not_before,
         )

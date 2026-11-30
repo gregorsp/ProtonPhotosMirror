@@ -73,6 +73,7 @@ class Application:
         self._started = True
         configure(local_log_dir(), self.config.log_level, sink=self._log_sink)
         self.db.initialize()
+        self._prune_history()
         if recover:
             interrupted = self.db.mark_interrupted_runs()
             if interrupted:
@@ -93,6 +94,19 @@ class Application:
         if preflight:
             self.preflight_async()
         self.emit("stats")
+
+    def _prune_history(self) -> None:
+        """Kürzt die Lauf-Historie und gibt bei Bedarf Speicher wieder frei."""
+        try:
+            removed = self.db.prune_runs()
+            if removed:
+                logger.info("%d alte Lauf-Einträge entfernt", removed)
+            # VACUUM schreibt die ganze Datei neu – nur lohnen, wenn viel wegfiel.
+            if removed >= 50:
+                self.db.compact()
+                logger.info("Datenbank komprimiert")
+        except Exception:  # pragma: no cover – darf den Start nicht verhindern
+            logger.warning("Aufräumen der Lauf-Historie fehlgeschlagen", exc_info=True)
 
     def shutdown(self) -> None:
         if self._scheduler is not None:
@@ -132,11 +146,15 @@ class Application:
                 setattr(config, key, value)
         config.save(self.config_path)
         previous_cli = self.config.cli_path
+        reenabled = config.auto_enabled and not self.config.auto_enabled
         self.config = config
         if config.cli_path != previous_cli:
             self._cli = None
             self._cli_path = ""
             self._auth_ok = None
+        if reenabled and self._scheduler is not None:
+            # Der Benutzer schaltet die Automatik bewusst wieder ein.
+            self._scheduler.reset_backoff()
         if config.target_dir:
             attach_target_log(config.target_dir)
         self.emit("config_saved", config=config)
@@ -211,10 +229,16 @@ class Application:
         if not self.config.cli_path:
             self.emit("error", message="Bitte zuerst den Pfad zur proton-drive CLI wählen.")
             return False
-        worker = LoginWorker(self.make_cli(), self.events)
+        worker = LoginWorker(self.make_cli(), self.events, on_success=self._on_login_success)
         self._login_worker = worker
         worker.start()
         return True
+
+    def _on_login_success(self) -> None:
+        # Eine neue Anmeldung macht eine frühere Login-Sperre gegenstandslos.
+        if self._scheduler is not None:
+            self._scheduler.reset_backoff()
+        self._refresh_target(force=True)
 
     # ------------------------------------------------------------------ Sync
     def is_running(self) -> bool:
@@ -257,8 +281,19 @@ class Application:
         self.emit("status", text="Stoppe …")
 
     def _on_worker_finished(self, run_id: int) -> None:
+        worker = self._worker
+        success = False
+        error_kind: str | None = None
+        try:
+            row = self.db.run(run_id)
+            success = row is not None and row["status"] == "completed"
+        except Exception:  # pragma: no cover – Status darf den Abschluss nicht blockieren
+            logger.debug("Lauf-Status nicht lesbar", exc_info=True)
+        if not success and worker is not None:
+            error_kind = getattr(worker, "error_kind", None)
         if self._scheduler is not None:
             self._scheduler.set_busy(False)
+            self._scheduler.note_run_finished(success, error_kind)
         self.emit("stats")
 
     def _on_due(self, trigger: str) -> None:

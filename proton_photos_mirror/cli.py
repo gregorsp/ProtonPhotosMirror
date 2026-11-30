@@ -25,10 +25,21 @@ from .logging_setup import get_logger
 MIN_VERSION = (0, 9, 0)
 MIN_VERSION_TEXT = "0.9.0"
 
+#: Die Timeline einer großen Bibliothek ist ein sehr großer JSON-Block (bei
+#: ~57k Fotos rund 140 MB) und braucht mehrere Minuten. Deshalb: großzügiges
+#: Gesamtlimit, aber ein enges Stillstandslimit, damit ein echter Hänger nicht
+#: mit einem langsamen Lauf verwechselt wird.
+TIMELINE_TIMEOUT = 45 * 60
+TIMELINE_STALL_TIMEOUT = 10 * 60
+CHECK_TIMEOUT = 180
+CHECK_STALL_TIMEOUT = 90
+PROGRESS_INTERVAL = 1.0
+
 logger = get_logger("cli")
 
 LineCallback = Callable[[str, bool], None]
 TickCallback = Callable[[], bool | None]
+ProgressCallback = Callable[[int], None]
 
 
 class CLIError(RuntimeError):
@@ -51,6 +62,11 @@ class ProcessResult:
     stdout: str
     stderr: str
     interrupted: bool = False
+    #: ``"stop"`` (Benutzer/App), ``"timeout"`` (Gesamtlimit) oder ``"stall"``
+    #: (keine Ausgabe mehr) – ``None``, wenn der Prozess selbst geendet hat.
+    abort_reason: str | None = None
+    #: Vom Prozess insgesamt geschriebene Ausgabebytes (Fortschritt).
+    output_bytes: int = 0
 
 
 @dataclass
@@ -170,6 +186,8 @@ class ProtonDriveCLI:
         on_tick: TickCallback | None = None,
         stop_event: threading.Event | None = None,
         timeout: float | None = None,
+        stall_timeout: float | None = None,
+        on_progress: ProgressCallback | None = None,
     ) -> ProcessResult:
         self._validate(args)
         command = [*self._prefix, *args]
@@ -198,11 +216,15 @@ class ProtonDriveCLI:
 
         stdout_lines: list[str] = []
         stderr_lines: list[str] = []
+        #: Gemeinsamer Aktivitätsmarker: (Monotonie-Zeitpunkt, Bytes).
+        activity = [time.monotonic(), 0]
 
         def _reader(stream, sink: list[str], is_stderr: bool) -> None:  # type: ignore[no-untyped-def]
             try:
                 for raw in iter(stream.readline, ""):
                     sink.append(raw)
+                    activity[0] = time.monotonic()
+                    activity[1] += len(raw)
                     if on_line is not None:
                         try:
                             on_line(raw.rstrip("\r\n"), is_stderr)
@@ -222,22 +244,46 @@ class ProtonDriveCLI:
             reader.start()
 
         aborted = False
+        abort_reason: str | None = None
         started = time.monotonic()
+        last_progress = started
+
+        def _report_progress() -> None:
+            if on_progress is None:
+                return
+            try:
+                on_progress(activity[1])
+            except Exception:  # pragma: no cover
+                logger.debug("Fortschritts-Callback warf eine Ausnahme", exc_info=True)
+
         try:
             while process.poll() is None:
+                now = time.monotonic()
                 if stop_event is not None and stop_event.is_set():
-                    aborted = True
+                    aborted, abort_reason = True, "stop"
                     self._terminate_locked(process)
                     break
-                if timeout is not None and time.monotonic() - started > timeout:
-                    aborted = True
+                if timeout is not None and now - started > timeout:
+                    aborted, abort_reason = True, "timeout"
                     logger.warning("CLI-Aufruf überschritt das Zeitlimit (%.0f s)", timeout)
                     self._terminate_locked(process)
                     break
+                if stall_timeout is not None and now - activity[0] > stall_timeout:
+                    aborted, abort_reason = True, "stall"
+                    logger.warning(
+                        "CLI lieferte seit %.0f s keine Ausgabe mehr (%s)",
+                        stall_timeout,
+                        " ".join(args),
+                    )
+                    self._terminate_locked(process)
+                    break
+                if on_progress is not None and now - last_progress >= PROGRESS_INTERVAL:
+                    last_progress = now
+                    _report_progress()
                 if on_tick is not None:
                     try:
                         if on_tick():
-                            aborted = True
+                            aborted, abort_reason = True, "stop"
                             self._terminate_locked(process)
                             break
                     except Exception:  # pragma: no cover
@@ -256,11 +302,19 @@ class ProtonDriveCLI:
             with self._process_lock:
                 self._process = None
 
+        _report_progress()
         stdout = "".join(stdout_lines)
         stderr = "".join(stderr_lines)
         exit_code = process.returncode if process.returncode is not None else -1
         logger.debug("CLI beendet (Code %s, interrupted=%s)", exit_code, aborted)
-        return ProcessResult(exit_code=exit_code, stdout=stdout, stderr=stderr, interrupted=aborted)
+        return ProcessResult(
+            exit_code=exit_code,
+            stdout=stdout,
+            stderr=stderr,
+            interrupted=aborted,
+            abort_reason=abort_reason,
+            output_bytes=activity[1],
+        )
 
     def _terminate_locked(self, process: subprocess.Popen[str]) -> None:
         if process.poll() is not None:
@@ -285,8 +339,21 @@ class ProtonDriveCLI:
             self._terminate_locked(process)
 
     # ---------------------------------------------------------------- Befehle
-    def check_version(self) -> tuple[int, int, int]:
-        result = self._execute(["version"], timeout=60)
+    @staticmethod
+    def _abort_error(result: ProcessResult, what: str) -> CLIError:
+        """Übersetzt einen Abbruch in einen eigenen Fehlertyp (kein Netzfehler)."""
+        if result.abort_reason == "timeout":
+            return CLIError("timeout", f"{what} hat das Zeitlimit überschritten.")
+        if result.abort_reason == "stall":
+            return CLIError("stall", f"{what} reagiert nicht mehr – der CLI-Prozess wurde beendet.")
+        return CLIError("aborted", f"{what} wurde abgebrochen.")
+
+    def check_version(self, *, stop_event: threading.Event | None = None) -> tuple[int, int, int]:
+        result = self._execute(
+            ["version"], stop_event=stop_event, timeout=60, stall_timeout=60
+        )
+        if result.interrupted:
+            raise self._abort_error(result, "Die Versionsabfrage")
         if result.exit_code != 0:
             raise CLIError("version", "Die CLI antwortet nicht auf 'version'.", result.stderr)
         version = parse_semver(result.stdout + "\n" + result.stderr)
@@ -300,9 +367,16 @@ class ProtonDriveCLI:
             )
         return version
 
-    def check_login(self) -> bool:
+    def check_login(self, *, stop_event: threading.Event | None = None) -> bool:
         """Prüft den Login über einen lesenden Aufruf (es gibt kein ``auth status``)."""
-        result = self._execute(["filesystem", "list", "/", "--json"], timeout=180)
+        result = self._execute(
+            ["filesystem", "list", "/", "--json"],
+            stop_event=stop_event,
+            timeout=CHECK_TIMEOUT,
+            stall_timeout=CHECK_STALL_TIMEOUT,
+        )
+        if result.interrupted:
+            raise self._abort_error(result, "Die Anmelde-Prüfung")
         if result.exit_code == 0:
             return True
         if "You need to login first" in (result.stderr + result.stdout):
@@ -315,10 +389,31 @@ class ProtonDriveCLI:
             return True
         raise CLIError("auth", "Der Login wurde nicht abgeschlossen.", result.stderr or result.stdout)
 
-    def fetch_timeline(self, on_line: LineCallback | None = None) -> list[dict]:
+    def fetch_timeline(
+        self,
+        on_line: LineCallback | None = None,
+        *,
+        on_progress: ProgressCallback | None = None,
+        stop_event: threading.Event | None = None,
+        timeout: float | None = TIMELINE_TIMEOUT,
+        stall_timeout: float | None = TIMELINE_STALL_TIMEOUT,
+    ) -> list[dict]:
+        """Lädt die Foto-Timeline.
+
+        Die Antwort ist bei großen Bibliotheken sehr umfangreich (gut 100 MB) und
+        braucht mehrere Minuten. ``on_progress`` meldet die bisher gelesenen Bytes,
+        damit die Oberfläche zeigt, dass der Lauf lebt.
+        """
         result = self._execute(
-            ["photo", "timeline", "-d", "--json"], on_line=on_line, timeout=30 * 60
+            ["photo", "timeline", "-d", "--json"],
+            on_line=on_line,
+            on_progress=on_progress,
+            stop_event=stop_event,
+            timeout=timeout,
+            stall_timeout=stall_timeout,
         )
+        if result.interrupted:
+            raise self._abort_error(result, "Das Laden der Foto-Timeline")
         if result.exit_code != 0:
             raise CLIError("network", "Die Foto-Timeline konnte nicht geladen werden.", result.stderr)
         text = result.stdout.strip()
@@ -328,6 +423,7 @@ class ProtonDriveCLI:
             payload = json.loads(text)
         except json.JSONDecodeError as exc:
             raise CLIError("protocol", "Die Timeline-Antwort war kein gültiges JSON.", f"{exc}: {text[:400]}") from exc
+        del text
         if not isinstance(payload, list):
             raise CLIError("protocol", "Die Timeline-Antwort hatte ein unerwartetes Format.")
         return payload
@@ -374,6 +470,9 @@ def friendly_cli_error(error: CLIError) -> str:
         "network": "Die Cloud ist gerade nicht erreichbar.",
         "protocol": "Die CLI hat unerwartet geantwortet.",
         "disk": "Auf dem Ziellaufwerk ist nicht genug Platz oder es ist nicht beschreibbar.",
+        "aborted": "Der Vorgang wurde abgebrochen.",
+        "timeout": "Der Vorgang hat zu lange gedauert und wurde beendet.",
+        "stall": "Die CLI hat nicht mehr geantwortet; der Prozess wurde beendet.",
     }
     prefix = mapping.get(error.kind, "Unbekannter Fehler bei der CLI.")
     return f"{prefix} {error}"

@@ -100,6 +100,26 @@ berechnet (die CLI selbst liefert bei einer Pipe keinen Fortschritt).
 6. **Abschluss** – Zähler gegen die CLI-Summary prüfen, Warnungen anzeigen, Lauf speichern,
    DB-Backup schreiben.
 
+### Große Bibliotheken: die Timeline braucht Zeit
+
+Die Timeline-Abfrage liefert eine einzige, sehr große JSON-Antwort – bei rund 57.000 Fotos
+etwa 140 MB. Die CLI braucht dafür typischerweise **einige Minuten**, bei kaltem Cache auch
+länger. Das ist kein Hänger: Die Statuszeile zeigt deshalb währenddessen die verstrichene
+Zeit und die bereits empfangenen Megabytes, z. B.
+`Lade Foto-Timeline … 2:14 min · 128,4 MB empfangen`.
+
+Bleibt die Ausgabe 10 Minuten lang unverändert, gilt der Lauf als hängend und der
+CLI-Prozess wird beendet. „Sync stoppen" bricht die Abfrage sofort ab und wird als
+*unterbrochen* – nicht als Netzwerkfehler – verbucht.
+
+### Fehlgeschlagene Läufe werden nicht im Sekundentakt wiederholt
+
+Scheitert ein automatischer Lauf (abgelaufener Login, Cloud nicht erreichbar), wird der
+nächste Versuch hinausgeschoben: 5, 10, 20, 40 Minuten, danach höchstens stündlich. Ein
+abgelaufener Login pausiert die Automatik für 6 Stunden, weil Wiederholen dort nicht hilft.
+Der nächste Termin steht in der Karte „Nächster geplanter Lauf"; „Fortsetzen", eine neue
+Anmeldung oder das erneute Einschalten der Automatik hebt die Sperre sofort auf.
+
 ### Abbruch, Shutdown, Stromausfall
 
 Der Auftrag steht **vor** dem Download dauerhaft in SQLite; geschrieben wird nur ins Staging.
@@ -156,7 +176,7 @@ Die App meldet sichtbar (Banner + Log):
 
 ```bash
 .venv\Scripts\pip install -r requirements-dev.txt
-.venv\Scripts\python -m pytest          # 47 Tests, keine Cloud/kein Login nötig
+.venv\Scripts\python -m pytest          # 58 Tests, keine Cloud/kein Login nötig
 ```
 
 Die Tests nutzen `tests/fake_cli.py`, eine steuerbare Fake-CLI (Erfolg, Einzelfehler,
@@ -206,9 +226,12 @@ Der Ordner `dist\ProtonPhotosMirror\` muss beim Verteilen vollständig kopiert w
 | Meldung | Ursache / Lösung |
 |---|---|
 | „You need to login first" | Login abgelaufen → „Bei Proton anmelden". |
+| Login-Browser öffnet nicht | Der Anmeldelink erscheint im Einrichtungsdialog (und im Live-Log) und lässt sich dort kopieren oder mit „Im Browser öffnen" aufrufen. |
 | „CLI ist zu alt" | Version < 0.9.0 → neue CLI herunterladen. |
 | „Ziellaufwerk ist nicht verbunden" | Externe Platte anschließen; im Automatikbetrieb wartet die App. |
 | „Nicht genug Speicherplatz" | Platz schaffen oder Reserve in `config.json` senken. |
+| „Lade Foto-Timeline …" steht lange | Bei großen Bibliotheken normal (siehe oben); die Statuszeile zeigt Zeit und empfangene MB. |
+| „Die CLI hat nicht mehr geantwortet" | 10 Minuten ohne Ausgabe → Prozess beendet; der Lauf wird beim nächsten Termin wiederholt. |
 | Tray fehlt unter Linux | Status-Icon-Unterstützung (AppIndicator) installieren; die App bleibt über die Taskleiste bedienbar. |
 | Index verloren | Die App rekonstruiert ihn beim nächsten Lauf heuristisch (Name + Größe + Monat) aus der Platte. |
 
